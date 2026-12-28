@@ -8,8 +8,8 @@ permissions:
   contents: read
 jobs:
   probe:
-    if: github.event.created == true
-    runs-on: macos-26
+    if: github.event.before == '71d8a75f0abbc7a64638724f316847202dc9510e'
+    runs-on: macos-26-intel
     timeout-minutes: 10
     steps:
       - name: Boot and reset a disposable simulator
