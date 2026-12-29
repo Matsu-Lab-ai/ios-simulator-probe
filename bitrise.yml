@@ -1,0 +1,29 @@
+# Bitrise verification candidate. Not registered or executed.
+# Source test body: probe_ui_20261230.sh, extracted unchanged from the
+# current public GitHub Actions workflow run block (blob 762a4dea).
+# Before any approved use, place this file as bitrise.yml and
+# probe_ui_20261230.sh in the public dummy repository, or paste this
+# configuration into Bitrise and keep the script in the repository.
+format_version: '26'
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+project_type: ios
+workflows:
+  simulator-probe:
+    title: iOS Simulator UI probe (single manual run)
+    steps:
+    - git-clone@8: {}
+    - script@1:
+        title: Native UI navigation probe
+        inputs:
+        - content: |-
+            #!/bin/bash
+            set -eu
+            # Hard stop at 30 minutes, well inside the Hobby build
+            # timeout and the 500-minute monthly pool. Manual run only.
+            python3 -c 'import subprocess,sys; sys.exit(subprocess.run(["bash","probe_ui_20261230.sh"],timeout=1800).returncode)'
+    meta:
+      bitrise.io:
+        stack: osx-xcode-26.6.x
+        machine_type_id: g2.mac.medium
+# No trigger_map: pushes must not start builds automatically.
+# No deploy step: no artifacts are uploaded.
