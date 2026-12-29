@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   probe:
-    if: github.event.before == '88a1f56e4c21c66f964857a1965a9bdb0f745fa5' && github.run_attempt == 1
+    if: github.event.before == '36911702a76f3c79987f81dc6230bd98682a9f74' && github.run_attempt == 1
     runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
@@ -32,6 +32,11 @@ jobs:
             rm -rf "$TMP"
           }
           trap cleanup EXIT
+          # Validate option spellings before creating or booting a simulator.
+          xcodebuild -help > "$TMP/xcodebuild-help.txt" 2>&1 || true
+          grep -qE '^[[:space:]]*-testLanguage([[:space:]]|$)' "$TMP/xcodebuild-help.txt"
+          grep -qE '^[[:space:]]*-testRegion([[:space:]]|$)' "$TMP/xcodebuild-help.txt"
+          echo XCODE_OPTIONS_OK
           xcrun simctl list -j > "$TMP/sim.json"
           read -r RUNTIME DEVICETYPE <<< "$(python3 - "$TMP/sim.json" <<'PY'
           import json, sys
@@ -233,7 +238,7 @@ jobs:
           echo "BOOT_OK"
           # Single test invocation; no automatic repetitions or parallel simulator clones.
           set +e
-          xcodebuild -project "$TMP/Probe.xcodeproj" -scheme Probe -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$TMP/DerivedData" -resultBundlePath "$TMP/Probe.xcresult" -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 -test-language en -test-region US CODE_SIGNING_ALLOWED=NO test
+          xcodebuild -project "$TMP/Probe.xcodeproj" -scheme Probe -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$TMP/DerivedData" -resultBundlePath "$TMP/Probe.xcresult" -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 -testLanguage en -testRegion US CODE_SIGNING_ALLOWED=NO test
           RESULT=$?
           set -e
           echo "UI_TEST_EXIT=$RESULT"
