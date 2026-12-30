@@ -8,13 +8,14 @@ permissions:
   contents: read
 jobs:
   probe:
-    if: github.event.before == '203ef7fb8d3c11a4b1003e6fb48862b8d6f4a22b' && github.run_attempt == 1
+    if: github.event.before == '1be7986791e4a479d30338a069c3481d9aed44a7' && github.run_attempt == 1
     runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - name: Native UI navigation probe
         shell: bash
         run: |
+          #!/bin/bash
           set -eu
           sw_vers
           uname -m
@@ -25,6 +26,20 @@ jobs:
           SERVER_PID=""
           cleanup() {
             if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null || true; fi
+            # Always print the HTTP server log: whether Safari requested
+            # /next.html separates tap failure from load/recognition failure.
+            # Note: the host-side curl readiness check also requests
+            # /index.html, so only the /next.html marker is Safari-specific.
+            if [ -f "$TMP/server.log" ]; then
+              if grep -q 'GET /index.html' "$TMP/server.log"; then echo "SERVER_LOG_INDEX_GET=yes"; else echo "SERVER_LOG_INDEX_GET=no"; fi
+              if grep -q 'GET /next.html' "$TMP/server.log"; then echo "SERVER_LOG_NEXT_GET=yes"; else echo "SERVER_LOG_NEXT_GET=no"; fi
+              echo "HTTP_SERVER_LOG_BEGIN"
+              cat "$TMP/server.log" || true
+              echo "HTTP_SERVER_LOG_END"
+            else
+              echo "SERVER_LOG_INDEX_GET=unknown"
+              echo "SERVER_LOG_NEXT_GET=unknown"
+            fi
             if [ -n "$UDID" ]; then
               xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true
               if xcrun simctl delete "$UDID"; then echo CLEANUP_OK; else echo CLEANUP_FAILED; fi
@@ -201,16 +216,70 @@ jobs:
                       return
                   }
                   print("SAFARI_RECOGNITION_OK")
+                  print("SAFARI_DIAG_BEFORE_TAP start_exists=\(start.exists) next_exists=\(next.exists) next_hittable=\(next.isHittable)")
                   next.tap()
-                  let destination = web.staticTexts["Probe destination"]
-                  let back = web.links["Probe return"]
-                  guard back.waitForExistence(timeout: 30), destination.exists, back.isHittable else {
-                      XCTFail("SAFARI_DESTINATION_NOT_FOUND")
+                  // Re-acquire the WebView after navigation instead of reusing
+                  // the pre-tap query, so a stale reference cannot hide the
+                  // destination elements.
+                  let webAfter = safari.webViews.firstMatch
+                  let startAfter = webAfter.staticTexts["Probe start"]
+                  let nextAfter = webAfter.links["Probe next"]
+                  let destination = webAfter.staticTexts["Probe destination"]
+                  let back = webAfter.links["Probe return"]
+                  // Diagnose which stage stopped, instead of one combined failure.
+                  // Build #2 waited the full 30s for the link, so the link itself
+                  // never appeared; whether the tap navigated at all is unknown
+                  // because the HTTP server log was never printed.
+                  guard back.waitForExistence(timeout: 30) else {
+                      print("SAFARI_DIAG start_still_exists=\(startAfter.exists) next_still_exists=\(nextAfter.exists) destination_exists=\(destination.exists) return_exists=\(back.exists)")
+                      print("SAFARI_START_DISAPPEARED=\(!startAfter.exists)")
+                      print("SAFARI_DESTINATION_HEADING_OK=\(destination.exists)")
+                      print("SAFARI_RETURN_EXISTS=false")
+                      print("SAFARI_DIAG_TREE_BEGIN")
+                      print(safari.debugDescription)
+                      print("SAFARI_DIAG_TREE_END")
+                      if startAfter.exists {
+                          XCTFail("SAFARI_TAP_DID_NOT_NAVIGATE")
+                      } else if !destination.exists {
+                          XCTFail("SAFARI_DESTINATION_HEADING_NOT_FOUND")
+                      } else {
+                          XCTFail("SAFARI_RETURN_NOT_FOUND")
+                      }
                       return
                   }
+                  print("SAFARI_START_DISAPPEARED=\(!startAfter.exists)")
+                  print("SAFARI_RETURN_EXISTS=true")
+                  guard destination.waitForExistence(timeout: 10) else {
+                      print("SAFARI_DESTINATION_HEADING_OK=false")
+                      print("SAFARI_DIAG_TREE_BEGIN")
+                      print(safari.debugDescription)
+                      print("SAFARI_DIAG_TREE_END")
+                      XCTFail("SAFARI_DESTINATION_HEADING_NOT_FOUND")
+                      return
+                  }
+                  print("SAFARI_DESTINATION_HEADING_OK=true")
+                  let hittable = NSPredicate(format: "isHittable == true")
+                  let hittableExpectation = XCTNSPredicateExpectation(predicate: hittable, object: back)
+                  guard XCTWaiter().wait(for: [hittableExpectation], timeout: 10) == .completed else {
+                      print("SAFARI_RETURN_HITTABLE=false")
+                      print("SAFARI_DIAG_TREE_BEGIN")
+                      print(safari.debugDescription)
+                      print("SAFARI_DIAG_TREE_END")
+                      XCTFail("SAFARI_RETURN_NOT_HITTABLE")
+                      return
+                  }
+                  print("SAFARI_RETURN_HITTABLE=true")
                   print("SAFARI_TAP_NAVIGATION_OK")
                   back.tap()
-                  guard next.waitForExistence(timeout: 30), start.exists else {
+                  // Re-acquire again after the return navigation.
+                  let webBack = safari.webViews.firstMatch
+                  let startBack = webBack.staticTexts["Probe start"]
+                  let nextBack = webBack.links["Probe next"]
+                  guard nextBack.waitForExistence(timeout: 30), startBack.exists else {
+                      print("SAFARI_DIAG_AFTER_RETURN start_exists=\(startBack.exists) next_exists=\(nextBack.exists)")
+                      print("SAFARI_DIAG_TREE_BEGIN")
+                      print(safari.debugDescription)
+                      print("SAFARI_DIAG_TREE_END")
                       XCTFail("SAFARI_RETURN_NOT_CONFIRMED")
                       return
                   }
