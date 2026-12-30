@@ -199,8 +199,42 @@ final class ProbeTests: XCTestCase {
             return
         }
         print("SAFARI_RECOGNITION_OK")
-        print("SAFARI_DIAG_BEFORE_TAP start_exists=\(start.exists) next_exists=\(next.exists) next_hittable=\(next.isHittable)")
+        print("SAFARI_DIAG_BEFORE_TAP start_exists=\(start.exists) next_exists=\(next.exists) next_hittable=\(next.isHittable) next_frame=\(next.frame) next_has_focus=\(next.hasFocus)")
+        // Staged taps so one run identifies which method navigates:
+        // 1 element tap (enlarged link area), 2 second element tap
+        // (focus-stop hypothesis: first tap only focused the link),
+        // 3 center-coordinate tap. Each stage waits 10s; the server
+        // log marker SERVER_LOG_NEXT_GET confirms the HTTP request.
+        func destinationAppeared(timeout: TimeInterval) -> Bool {
+            let webCheck = safari.webViews.firstMatch
+            return webCheck.links["Probe return"].waitForExistence(timeout: timeout)
+        }
+        var navigationVia = "none"
+        print("SAFARI_TAP_STAGE=1 method=element_tap")
         next.tap()
+        print("SAFARI_DIAG_AFTER_STAGE1 next_has_focus=\(safari.webViews.firstMatch.links["Probe next"].hasFocus)")
+        if destinationAppeared(timeout: 10) {
+            navigationVia = "element_tap"
+        } else if safari.webViews.firstMatch.staticTexts["Probe start"].exists {
+            print("SAFARI_TAP_STAGE=2 method=element_retap_focus_check")
+            let nextRetry = safari.webViews.firstMatch.links["Probe next"]
+            print("SAFARI_DIAG_BEFORE_STAGE2 next_exists=\(nextRetry.exists) next_hittable=\(nextRetry.isHittable) next_frame=\(nextRetry.frame) next_has_focus=\(nextRetry.hasFocus)")
+            if nextRetry.exists && nextRetry.isHittable { nextRetry.tap() }
+            if destinationAppeared(timeout: 10) {
+                navigationVia = "element_retap"
+            } else if safari.webViews.firstMatch.staticTexts["Probe start"].exists {
+                print("SAFARI_TAP_STAGE=3 method=center_coordinate_tap")
+                let nextCenter = safari.webViews.firstMatch.links["Probe next"]
+                print("SAFARI_DIAG_BEFORE_STAGE3 next_exists=\(nextCenter.exists) next_hittable=\(nextCenter.isHittable) next_frame=\(nextCenter.frame) next_has_focus=\(nextCenter.hasFocus)")
+                if nextCenter.exists {
+                    nextCenter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                }
+                if destinationAppeared(timeout: 10) {
+                    navigationVia = "center_coordinate_tap"
+                }
+            }
+        }
+        print("SAFARI_NAVIGATION_VIA=\(navigationVia)")
         // Re-acquire the WebView after navigation instead of reusing
         // the pre-tap query, so a stale reference cannot hide the
         // destination elements.
@@ -209,11 +243,7 @@ final class ProbeTests: XCTestCase {
         let nextAfter = webAfter.links["Probe next"]
         let destination = webAfter.staticTexts["Probe destination"]
         let back = webAfter.links["Probe return"]
-        // Diagnose which stage stopped, instead of one combined failure.
-        // Build #2 waited the full 30s for the link, so the link itself
-        // never appeared; whether the tap navigated at all is unknown
-        // because the HTTP server log was never printed.
-        guard back.waitForExistence(timeout: 30) else {
+        guard back.exists else {
             print("SAFARI_DIAG start_still_exists=\(startAfter.exists) next_still_exists=\(nextAfter.exists) destination_exists=\(destination.exists) return_exists=\(back.exists)")
             print("SAFARI_START_DISAPPEARED=\(!startAfter.exists)")
             print("SAFARI_DESTINATION_HEADING_OK=\(destination.exists)")
@@ -252,8 +282,17 @@ final class ProbeTests: XCTestCase {
             return
         }
         print("SAFARI_RETURN_HITTABLE=true")
-        print("SAFARI_TAP_NAVIGATION_OK")
+        print("SAFARI_TAP_NAVIGATION_OK via=\(navigationVia)")
+        print("SAFARI_RETURN_TAP_STAGE=1 method=element_tap back_frame=\(back.frame) back_has_focus=\(back.hasFocus)")
         back.tap()
+        if !safari.webViews.firstMatch.links["Probe next"].waitForExistence(timeout: 10),
+           safari.webViews.firstMatch.staticTexts["Probe destination"].exists {
+            print("SAFARI_RETURN_TAP_STAGE=2 method=center_coordinate_tap")
+            let backCenter = safari.webViews.firstMatch.links["Probe return"]
+            if backCenter.exists {
+                backCenter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+        }
         // Re-acquire again after the return navigation.
         let webBack = safari.webViews.firstMatch
         let startBack = webBack.staticTexts["Probe start"]
@@ -271,10 +310,10 @@ final class ProbeTests: XCTestCase {
 }
 SWIFTTEST
 cat > "$TMP/www/index.html" <<'PAGE1'
-<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Probe start</title><body><h1>Probe start</h1><a href="next.html" style="display:block;padding:24px">Probe next</a></body></html>
+<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Probe start</title><body><h1>Probe start</h1><a href="next.html" style="display:block;padding:48px 24px;min-height:120px;font-size:32px;line-height:1.4;border:4px solid #06c;margin:24px">Probe next</a></body></html>
 PAGE1
 cat > "$TMP/www/next.html" <<'PAGE2'
-<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Probe destination</title><body><h1>Probe destination</h1><a href="index.html" style="display:block;padding:24px">Probe return</a></body></html>
+<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Probe destination</title><body><h1>Probe destination</h1><a href="index.html" style="display:block;padding:48px 24px;min-height:120px;font-size:32px;line-height:1.4;border:4px solid #06c;margin:24px">Probe return</a></body></html>
 PAGE2
 plutil -lint "$TMP/Probe.xcodeproj/project.pbxproj"
 xcodebuild -list -project "$TMP/Probe.xcodeproj"
